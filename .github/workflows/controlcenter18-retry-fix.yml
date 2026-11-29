@@ -56,12 +56,12 @@ jobs:
           body = b''
           for cpu, subtype, data in slices:
               table += struct.pack('>IIIII', cpu, subtype, offset, len(data), 14)
-              body += data + b'\\0' * ((-len(data)) % align)
+              body += data + b'\0' * ((-len(data)) % align)
               offset += len(data) + ((-len(data)) % align)
           with open('build/C18Force.dylib', 'wb') as f:
-              f.write(b'\\xca\\xfe\\xba\\xbe' + struct.pack('>I', len(slices)))
+              f.write(b'\xca\xfe\xba\xbe' + struct.pack('>I', len(slices)))
               f.write(table)
-              f.write(b'\\0' * (align - table_size))
+              f.write(b'\0' * (align - table_size))
               f.write(body)
           PY
           install -m 755 build/C18Force.dylib work/var/jb/Library/MobileSubstrate/DynamicLibraries/C18Force.dylib
