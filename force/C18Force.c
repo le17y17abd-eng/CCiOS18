@@ -37,6 +37,8 @@ static int g_hook_installed;
 static int g_main_loaded;
 static int g_retries;
 
+static void retry_install(void *unused);
+
 static void force_log(const char *msg) {
     int fd = open("/var/mobile/cc18force.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd < 0) return;
