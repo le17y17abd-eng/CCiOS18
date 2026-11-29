@@ -1,0 +1,82 @@
+name: Build ControlCenter18 iOS 15 retry fix
+
+on:
+  push:
+    branches: [ controlcenter18-retry-fix ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm file python3 curl ca-certificates
+          curl -L --fail --retry 3 -o /tmp/ldid https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_linux_x86_64
+          chmod +x /tmp/ldid
+          /tmp/ldid -h >/dev/null 2>&1 || true
+
+      - name: Fetch and unpack the exact iOS 15 base package
+        run: |
+          curl -L --fail --retry 3 -o base.deb https://github.com/Ray835999/ControlCenter18-iOS15/releases/download/v3.0-beta-ios15.22/ControlCenter18_3.0-beta-ios15.22_arm64.deb
+          echo "5315eeef243c9a71a5a827cf01f03f46013f247b194d4f7f009d3b7a60edbb8d  base.deb" | sha256sum -c -
+          mkdir work
+          dpkg-deb -R base.deb work
+          mkdir -p build dist
+
+      - name: Compile retry loader for arm64 and arm64e
+        run: |
+          COMMON="-dynamiclib -nostdlib -fno-stack-protector -fuse-ld=lld -Wl,-platform_version,ios,15.0,15.0 -Wl,-install_name,/var/jb/Library/MobileSubstrate/DynamicLibraries/C18Force.dylib -Wl,-undefined,dynamic_lookup"
+          clang -target arm64-apple-ios15.0 $COMMON force/C18Force.c -o build/C18Force_arm64.dylib
+          clang -target arm64e-apple-ios15.0 $COMMON force/C18Force.c -o build/C18Force_arm64e.dylib
+          python3 - <<'PY'
+          import struct
+          p = 'build/C18Force_arm64e.dylib'
+          data = bytearray(open(p, 'rb').read())
+          struct.pack_into('<I', data, 8, 0x80000002)
+          open(p, 'wb').write(data)
+          PY
+          /tmp/ldid -S build/C18Force_arm64.dylib
+          /tmp/ldid -S build/C18Force_arm64e.dylib
+          python3 - <<'PY'
+          import struct
+          paths = ['build/C18Force_arm64.dylib', 'build/C18Force_arm64e.dylib']
+          slices = [(0x0100000C, 0, open(paths[0], 'rb').read()),
+                    (0x0100000C, 0x80000002, open(paths[1], 'rb').read())]
+          align = 0x4000
+          table_size = 8 + 20 * len(slices)
+          offset = align
+          table = b''
+          body = b''
+          for cpu, subtype, data in slices:
+              table += struct.pack('>IIIII', cpu, subtype, offset, len(data), 14)
+              body += data + b'\\0' * ((-len(data)) % align)
+              offset += len(data) + ((-len(data)) % align)
+          with open('build/C18Force.dylib', 'wb') as f:
+              f.write(b'\\xca\\xfe\\xba\\xbe' + struct.pack('>I', len(slices)))
+              f.write(table)
+              f.write(b'\\0' * (align - table_size))
+              f.write(body)
+          PY
+          install -m 755 build/C18Force.dylib work/var/jb/Library/MobileSubstrate/DynamicLibraries/C18Force.dylib
+          file build/C18Force.dylib
+
+      - name: Bump package version and build deb
+        run: |
+          sed -i 's/^Version:.*/Version: 3.0-beta-ios15.23/' work/DEBIAN/control
+          dpkg-deb --build work dist/ControlCenter18_3.0-beta-ios15.23_arm64.deb
+          dpkg-deb --info dist/ControlCenter18_3.0-beta-ios15.23_arm64.deb
+          dpkg-deb --contents dist/ControlCenter18_3.0-beta-ios15.23_arm64.deb | grep 'C18Force.dylib'
+          sha256sum dist/*.deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ControlCenter18-iOS15-retry-fix
+          path: dist/*.deb
+          if-no-files-found: error
